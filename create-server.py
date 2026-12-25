@@ -111,7 +111,9 @@ def public_ip(cfg: dict, compartment: str, instance_id: str) -> str | None:
 
 def shown(ip: str | None) -> str:
     """The address, except in GitHub's run logs, which anyone can read in a public repository."""
-    return "(hidden here: run this script on your Mac to see it)" if os.environ.get("GITHUB_ACTIONS") else str(ip)
+    if os.environ.get("GITHUB_ACTIONS"):
+        return "(hidden here: run this script on your Mac to see it)"
+    return str(ip)
 
 
 def main() -> int:
@@ -156,7 +158,9 @@ def main() -> int:
             log(f"stopping after {tries} tries; the next run carries on")
             return 2
         ad, (ocpus, gb) = choices[(start + tries) % len(choices)]
-        assert ocpus <= FREE_OCPUS and gb <= FREE_GB  # never past the free allowance
+        if ocpus > FREE_OCPUS or gb > FREE_GB:  # never past the free allowance
+            log(f"refusing {ocpus} OCPU / {gb} GB: more than the free allowance")
+            return 1
         tries += 1
         try:
             if tries % len(choices) == 1 and (inst := existing(compute, compartment)):
