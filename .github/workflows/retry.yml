@@ -1,0 +1,62 @@
+# Tries to create the Life OS server on Oracle's free tier every 10 minutes, so the Mac can sleep.
+# Copied into its own small repository as .github/workflows/retry.yml (see README.md next to this file).
+name: Create the Oracle server
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  actions: write
+
+concurrency:
+  group: oracle-retry
+  cancel-in-progress: false
+
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Oracle settings
+        env:
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_TENANCY: ${{ secrets.OCI_TENANCY }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+          OCI_KEY: ${{ secrets.OCI_KEY }}
+        run: |
+          umask 077
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_KEY" > ~/.oci/key.pem
+          printf '[DEFAULT]\nuser=%s\nfingerprint=%s\ntenancy=%s\nregion=%s\nkey_file=%s\n' \
+            "$OCI_USER" "$OCI_FINGERPRINT" "$OCI_TENANCY" "$OCI_REGION" "$HOME/.oci/key.pem" > ~/.oci/config
+
+      - name: Try for 8 minutes
+        id: try
+        env:
+          LIFEOS_SSH_PUBKEY: ${{ vars.SSH_PUBKEY }}
+        run: |
+          set +e
+          uv run -q --no-project --with oci python -I create-server.py --for 8
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # 0 created, 2 still no room (a normal, green run); anything else fails and GitHub emails you.
+          [ "$code" -eq 0 ] || [ "$code" -eq 2 ]
+
+      - name: Tell the owner and stop the schedule
+        if: steps.try.outputs.code == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Oracle server created" \
+            --body "The Life OS server exists. Its address is not shown here, because this repository is public: run create-server.py --once on your Mac to see it. This schedule is now switched off."
+          gh workflow disable retry.yml --repo "$GITHUB_REPOSITORY"
