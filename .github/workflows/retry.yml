@@ -1,10 +1,12 @@
-# Tries to create the Life OS server on Oracle's free tier every 10 minutes, so the Mac can sleep.
+# Tries to create the Life OS server on Oracle's free tier, so the Mac can sleep. Each run tries for 20 minutes,
+# then starts the next one; the schedule only restarts the chain if it ever breaks (GitHub runs schedules
+# on new repositories only every few hours).
 # Copied into its own small repository as .github/workflows/retry.yml (see README.md next to this file).
 name: Create the Oracle server
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -19,7 +21,7 @@ concurrency:
 jobs:
   try:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,13 +42,13 @@ jobs:
           printf '[DEFAULT]\nuser=%s\nfingerprint=%s\ntenancy=%s\nregion=%s\nkey_file=%s\n' \
             "$OCI_USER" "$OCI_FINGERPRINT" "$OCI_TENANCY" "$OCI_REGION" "$HOME/.oci/key.pem" > ~/.oci/config
 
-      - name: Try for 8 minutes
+      - name: Try for 20 minutes
         id: try
         env:
           LIFEOS_SSH_PUBKEY: ${{ vars.SSH_PUBKEY }}
         run: |
           set +e
-          uv run -q --no-project --with oci python -I create-server.py --for 8
+          uv run -q --no-project --with oci python -I create-server.py --for 20
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           # 0 created, 2 still no room (a normal, green run); anything else fails and GitHub emails you.
@@ -60,3 +62,9 @@ jobs:
           gh issue create --repo "$GITHUB_REPOSITORY" --title "Oracle server created" \
             --body "The Life OS server exists. Its address is not shown here, because this repository is public: run create-server.py --once on your Mac to see it. This schedule is now switched off."
           gh workflow disable retry.yml --repo "$GITHUB_REPOSITORY"
+
+      - name: Start the next run
+        if: steps.try.outputs.code == '2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run retry.yml --repo "$GITHUB_REPOSITORY" --ref main
